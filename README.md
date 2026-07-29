@@ -1,6 +1,6 @@
 # KIML_Presentation
 
-4th semester bachelor's degree project as part of my BSc. Information Technology degree at Provadis. Supervisor: Prof. Dr. Marcus Frenz.
+A small 4th semester project as part of my BSc. Information Technology degree at Provadis. Supervisor: Prof. Dr. Marcus Frenz. Submitted way back in December 2024.
 
 The .RMD (R Markdown) file contains the training code for the machine learning model as well as the rendering pipeline for the presentation. Just open it with RStudio and either run each chunk individually (like a Jupyter Notebook) or Knit it to create a presentation. And heads up: the whole thing is in German!
 
