@@ -1,0 +1,456 @@
+---
+title: 'Anwesenheitserkennung in einem Büroraum basierend auf Licht-, Temperatur-, Feuchtigkeits- und CO2-Messungen'
+author: "Rubin James"
+date: "2024-12-17"
+output:
+  ioslides_presentation:
+    widescreen: true
+    smaller: true
+    incremental: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+if(!require(tidyverse)){
+  install.packages("tidyverse")
+}
+if(!require(caret)){
+  install.packages("caret")
+}
+if(!require(randomForest)){
+  install.packages("randomForest")
+}
+if(!require(kableExtra)){
+  install.packages("kableExtra")
+}
+library(tidyverse)
+library(caret)
+library(randomForest)
+library(kableExtra)
+```
+
+## Inhaltsverzeichnis
+
+1.  Forschungsfrage
+2.  Einführung in R Markdown
+3.  Voraussetzungen
+4.  Beschreibung des Datensatzes
+5.  Qualität der Daten und Umgang mit Null Werte
+6.  Herausforderungen
+7.  Datenbereinigung
+8.  Analyse der Variablen
+9.  Die Machine Learning Modelle
+10. Ergebnisse
+11. Fazit
+12. Zitate
+13. Fragen und Feedback
+
+## Forschungsfrage
+
+Wie genau können wir die Belegung eines Büroraums basierend auf Licht-, Temperatur-, Feuchtigkeits- und CO2-Messungen vorhersagen?
+Welches Machine Learning Modell ist am besten dafür geeignet? Random Forest oder Neural Network?
+
+## Einführung in R Markdown
+
+Dies ist eine R Markdown Präsentation.
+Markdown ist eine einfache Formatierungssyntax zum Erstellen von HTML-, PDF- und MS Word-Dokumenten.
+Weitere Details zur Verwendung von R Markdown finden Sie unter <http://rmarkdown.rstudio.com>.
+
+Wenn Sie auf die **Knit**-Schaltfläche klicken, wird ein Dokument erstellt, das sowohl den Inhalt als auch die Ausgabe aller eingebetteten R-Code-Chunks im Dokument enthält.
+
+## Voraussetzungen
+
+-   R Version \>= 4.3.0
+-   Rtools43
+-   Pakete:
+-   tidyverse (für Datenaufbereitung)
+-   caret (zum Trainieren und Testen der Machine Learning Modelle)
+-   randomForest (nicht standardmäßig in caret enthalten)
+-   rmarkdown und knitr (zur Anzeige der IOSlides-Präsentation)
+
+## Beschreibung des Datensatzes
+
+```{r load_data, echo=FALSE}
+trainingset <- read.csv("dataset/datatraining.txt")
+validationset <- read.csv("dataset/datatest.txt")
+testset <- read.csv("dataset/datatest2.txt")
+
+# Convert Occupancy to factor
+trainingset$Occupancy <- factor(trainingset$Occupancy, levels = c(0, 1), labels = c("Not Occupied", "Occupied"))
+validationset$Occupancy <- factor(validationset$Occupancy, levels = c(0, 1), labels = c("Not Occupied", "Occupied"))
+testset$Occupancy <- factor(testset$Occupancy, levels = c(0, 1), labels = c("Not Occupied", "Occupied"))
+```
+
+Das Datensatz aus [UCI Machine Learning Repository](https://archive.ics.uci.edu/dataset/357/occupancy+detection) enthält Messungen von Licht, Temperatur, Feuchtigkeit und CO2 in einem Büroraum.
+Das Ziel ist es, die Belegung des Raums basierend auf diesen Messungen vorherzusagen.
+
+### Wie entstanden die Daten?
+
+"An office room with approximate dimensions of 5.85m × 3.50m × 3.53m (W × D × H) was monitored for the following variables: 
+temperature, humidity, light and CO2 levels. A microcontroller was employed to acquire the data. 
+A ZigBee radio was connected to it and was used to transmit the information to a recording station." - [Candanedo, L. M, Feldheim, V (2016)](https://www.sciencedirect.com/science/article/pii/S0378778815304357)
+
+## Beschreibung des Datensatzes
+
+Das Datensatz ist in ein Trainingssatz, ein Validierungssatz und ein Testsatz aufgeteilt (schon vorab von den Autoren aufgeteilt).
+Das Trainingssatz wird verwendet, um die Machine Learning Modelle zu trainieren.
+Das Validierungssatz und das Testsatz werden verwendet, um die Leistung der Modelle zu bewerten.
+Das Testsatz stammt aus einer unabhängigen Messung und ist größer. Dies wird verwendet, um die endgültige Leistung der Modelle zu bewerten.
+
+Das Trainingssatz enthält 8143 Beobachtungen mit 7 Variablen:
+
+-   date: Datum im Format "YYYY-MM-DD HH:MM:SS" (darauf kommen wir später zurück)
+-   Temperature: Temperatur in Grad Celsius
+-   Humidity: Relative Luftfeuchtigkeit in %
+-   Light: Licht in Lux
+-   CO2: Kohlendioxidkonzentration in ppm
+-   HumidityRatio: Feuchtigkeitsverhältnis
+-   Occupancy: "Occupied" oder "Not Occupied"
+
+Das Validierungssatz enthält 2665 Beobachtungen und das Testsatz enthält 9752 Beobachtungen mit den gleichen Variablen.
+
+## Qualität der Daten und Umgang mit Null Werte
+
+Das Datensatz is scheinbar sauber und enthält keine Null Werte.
+Trotzdem überprüfen wir das nochmal.
+
+```{r check_for_missing, echo=TRUE} 
+# Check for missing values
+missing_values_training <- sum(is.na(trainingset))
+missing_values_validation <- sum(is.na(validationset))
+missing_values_test <- sum(is.na(testset))
+
+```
+
+```{r print_missing, echo=FALSE}
+cat("The datasets have the following number of missing values:\n")
+cat("Training set:", missing_values_training, "\n")
+cat("Validation set:", missing_values_validation, "\n")
+cat("Test set:", missing_values_test, "\n")
+
+```
+
+## Herausforderungen
+
+-   Datum und Uhrzeit sind zu granular (es ist eine Zeitskala, die für ein binäres Klassifikationsproblem nicht ideal ist)
+-   Belegung ist nicht granular genug (kennt den Unterschied zwischen einer und vielen Personen nicht)
+-   "Not Occupied" ist stark überrepräsentiert
+-   Belegungsdaten für das Wochenende sind ebenfalls enthalten (obwohl das Büro geschlossen ist)
+
+```{r occupancy, echo=FALSE}
+
+# Function to count and display Occupancy ratio
+display_occupancy_ratio <- function(dataset, set_name) {
+  counts <- table(dataset$Occupancy)
+  ratio <- paste(counts["Occupied"], "/", counts["Not Occupied"], sep = "")
+  cat("The ratio for Occupied vs Not Occupied in the", set_name, "set is", ratio, "\n")
+}
+
+# Display the ratios
+display_occupancy_ratio(trainingset, "training")
+display_occupancy_ratio(validationset, "validation")
+display_occupancy_ratio(testset, "test")
+```
+
+
+## Datenbereinigung
+
+Daten vor der Bereinigung:
+
+```{r display_raw, echo=FALSE, warning=FALSE}
+head(trainingset, n = 5) %>% knitr::kable() %>%
+  kable_styling("striped", full_width = T)
+```
+
+## Datenbereinigung (Code)
+
+```{r data_cleaning, echo=TRUE}
+# Convert date to day of the week
+trainingset$DayOfWeek <- wday(trainingset$date, label = TRUE)
+validationset$DayOfWeek <- wday(validationset$date, label = TRUE)
+testset$DayOfWeek <- wday(testset$date, label = TRUE)
+
+# Extract time from date and create time of day column
+get_time_of_day <- function(datetime) {
+  hour <- hour(datetime)
+  if (hour >= 7 & hour < 12) {
+    return("morning")
+  } else if (hour >= 12 & hour < 14) {
+    return("noon")
+  } else if (hour >= 14 & hour < 18) {
+    return("afternoon")
+  } else if (hour >= 18 & hour < 21) {
+    return("evening")
+  } else {
+    return("night")
+  }
+}
+
+trainingset$TimeOfDay <- sapply(ymd_hms(trainingset$date), get_time_of_day)
+trainingset$TimeOfDay <- factor(trainingset$TimeOfDay, levels = c("morning", "noon", "afternoon", "evening", "night"))
+```
+
+
+## Einfluss der Tageszeit und des Wochentags auf die Belegung
+
+```{r weekday}
+ggplot(subset(trainingset, !wday(date) %in% c(1, 7)), aes(x = TimeOfDay, fill = Occupancy)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Occupancy vs Time of Day (Weekdays)", x = "Time of Day", y = "Count") +
+  labs(caption = "Morning = 7-12, Noon = 12-14, Afternoon = 14-18, Evening = 18-21, Night = 21-7")
+  theme_minimal()
+```
+
+## Einfluss der Tageszeit und des Wochentags auf die Belegung
+
+```{r weekend}
+ggplot(subset(trainingset, wday(date) %in% c(1, 7)), aes(x = TimeOfDay, fill = Occupancy)) +
+  geom_bar(position = "dodge") +
+  labs(title = "Occupancy vs Time of Day (Weekends)", x = "Time of Day", y = "Count") +
+  labs(caption = "Morning = 7-12, Noon = 12-14, Afternoon = 14-18, Evening = 18-21, Night = 21-7")
+  theme_minimal()
+```
+
+
+## Datenbereinigung
+
+### Umgang mit Wochenend- und Nachtbeobachtungen (Überflüssige Daten)
+
+Wie aus den Diagrammen ersichtlich ist, ist das Büro an den Wochenenden und in der Nacht unbesetzt.
+
+Wir könnten also theoretisch alle Datenpunkte von den Wochenenden und der Nacht eliminieren,
+und hätten immer noch ein Modell, bei dem die Genauigkeit nicht signifikant beeinträchtigt wird.
+```{r trainingset_clean}
+trainingset_cleaned <- trainingset %>% filter(!wday(date) %in% c("Sun", "Sat") & TimeOfDay != "night")
+
+display_occupancy_ratio(trainingset_cleaned, "cleaned training")
+```
+
+## Analyse der Variablen
+
+Ein Violin-Diagramm mit Boxplot, um die Korrelation zwischen jeder Variable und dem Belegungsstatus zu zeigen.
+(der Datensatz wurde nicht bereinigt).
+```{r univariate, echo=FALSE}
+# Plot the average of each variable for each condition
+trainingset %>%
+  gather(key = "Variable", value = "Value", -Occupancy, -date, -DayOfWeek, -TimeOfDay) %>%
+  ggplot(aes(x = Occupancy, y = Value, fill = Occupancy)) +
+  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_boxplot(width = 0.1, outlier.shape = NA, position = position_dodge(width = 0.9)) +
+  facet_wrap(~ Variable, scales = "free") +
+  labs(title = "Distribution of Each Variable for Occupied vs Not Occupied (unclean dataset)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+## Analyse der Variablen
+
+Die Korrelation zwischen jeder Variable und dem Belegungsstatus (der Datensatz wurde bereinigt).Laut der Grafik scheint Humidity/HumidityRatio kein gues Prädiktor zu sein. Aber da RF und NN Modelle die Fähigkeit haben, ihre Feature Importance selbst zu bestimmen, wird HumidityRatio erstmal für das Training zugelassen.
+
+```{r univariate_clean, echo=FALSE}
+# Plot the average of each variable for each condition
+trainingset_cleaned %>%
+  gather(key = "Variable", value = "Value", -Occupancy, -date, -DayOfWeek, -TimeOfDay) %>%
+  ggplot(aes(x = Occupancy, y = Value, fill = Occupancy)) +
+  geom_violin(trim = FALSE, alpha = 0.5) +
+  geom_boxplot(width = 0.1, outlier.shape = NA, position = position_dodge(width = 0.9)) +
+  facet_wrap(~ Variable, scales = "free") +
+  labs(title = "Distribution of Each Variable for Occupied vs Not Occupied (clean dataset)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+## Die Machine Learning Modelle
+
+Random Forest
+
+-   R Paket: randomForest
+-   Eine Sammlung von Entscheidungsbäumen
+-   Jeder Baum wird auf einem zufälligen Column des Datensatzes aufgebaut
+-   Die endgültige Vorhersage ist der Durchschnitt aller Bäume
+
+Neural Network
+
+-   R Paket: nnet
+-   Eine Sammlung von Neuronen
+-   Jedes Neuron ist eine lineare Kombination der Eingangsmerkmale und einer nichtlinearen Aktivierungsfunktion
+-   Die endgültige Vorhersage ist die Ausgabe des letzten Layers von Neuronen
+-   Hier nur ein Hidden Layer
+
+Beide Modelle werden mit Seed 1 und 10-facher Kreuzvalidierung trainiert.
+
+```{r machine_learning, include=FALSE}
+seed = 1
+# training sets for the models
+trainingset_for_model <- trainingset %>% select(Temperature, HumidityRatio, Light, CO2, Occupancy) %>% as_tibble()
+trainingset_cleaned_for_model <- trainingset_cleaned %>% select(Temperature, HumidityRatio, Light, CO2, Occupancy) %>% as_tibble()
+
+# Define the training control
+train_control <- trainControl(method = "cv", number = 10)
+
+# Train the Random Forest model
+set.seed(seed)
+rf_model_large <- train(Occupancy ~ ., data = trainingset_for_model, method = "rf", trControl = train_control)
+set.seed(seed)
+rf_model_small <- train(Occupancy ~ ., data = trainingset_cleaned_for_model, method = "rf", trControl = train_control)
+
+# Train the Neural Network model
+set.seed(seed)
+nn_model_large <- train(Occupancy ~ ., data = trainingset_for_model, method = "nnet", trControl = train_control)
+set.seed(seed)
+nn_model_small <- train(Occupancy ~ ., data = trainingset_cleaned_for_model, method = "nnet", trControl = train_control)
+
+```
+
+## Ergebnisse
+
+Feature Importance der Modelle:
+
+```{r feature_importance, echo=FALSE}
+# Display the feature importance
+rf_feature_importance_large <- varImp(rf_model_large)
+rf_feature_importance_small <- varImp(rf_model_small)
+nn_feature_importance_large <- varImp(nn_model_large)
+nn_feature_importance_small <- varImp(nn_model_small)
+
+feature_importance_all <- bind_rows(
+  data.frame(Feature = rownames(rf_feature_importance_large$importance), Overall = rf_feature_importance_large$importance, Model = "Random_Forest_Large"),
+  data.frame(Feature = rownames(rf_feature_importance_small$importance), Overall = rf_feature_importance_small$importance, Model = "Random_Forest_Small"),
+  data.frame(Feature = rownames(nn_feature_importance_large$importance), Overall = nn_feature_importance_large$importance, Model = "Neural_Network_Large"),
+  data.frame(Feature = rownames(nn_feature_importance_small$importance), Overall = nn_feature_importance_small$importance, Model = "Neural_Network_Small")
+)
+
+ggplot(feature_importance_all, aes(x = Feature, y = Overall, fill = Model)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  labs(title = "Feature Importance Comparison Across Models", x = "Feature", y = "Importance") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(caption = "All Models (wisely) ignored HumidityRatio") +
+  coord_flip()
+
+```
+
+---
+
+## Ergebnisse
+
+Ergebnisse nach Kreuzvalidierung:
+
+Hier sind die Ergebnisse der 10-fachen Kreuzvalidierung für beide Modelle. "Large" bezieht sich auf den unveränderten Datensatz und "Small" auf den bereinigten Datensatz (ohne Wochenend- und Nachtbeobachtungen).
+
+```{r results_cv, echo=FALSE}
+# Display the results
+training_results <- resamples(list(Random_Forest_Large = rf_model_large, Random_Forest_Small = rf_model_small, Neural_Network_Large = nn_model_large, Neural_Network_Small = nn_model_small))
+
+training_results_summary <- summary(training_results)
+
+model_accuracy_stats <- training_results_summary$statistics$Accuracy
+model_kappa_stats <- training_results_summary$statistics$Kappa
+
+knitr::kable(model_accuracy_stats, caption = "Model Accuracy Stats") %>%
+  kable_styling("striped", full_width = T) %>%
+  scroll_box(width = "100%")
+
+# knitr::kable(model_kappa_stats, caption = "Model Kappa Stats") %>%
+#   kable_styling("striped", full_width = F) %>%
+#   scroll_box(width = "100%")
+```
+
+
+## Ergebnisse
+
+Ergebnisse auf dem kleinen Validierungssatz:
+```{r results, echo=FALSE}
+# Predict the Occupancy for the validation set
+
+rf_large_predictions <- predict(rf_model_large, validationset)
+rf_small_predictions <- predict(rf_model_small, validationset)
+nn_large_predictions <- predict(nn_model_large, validationset)
+nn_small_predictions <- predict(nn_model_small, validationset)
+
+
+# Calculate the accuracy of the models
+rf_large_accuracy <- confusionMatrix(rf_large_predictions, validationset$Occupancy)$overall["Accuracy"]
+rf_small_accuracy <- confusionMatrix(rf_small_predictions, validationset$Occupancy)$overall["Accuracy"]
+nn_large_accuracy <- confusionMatrix(nn_large_predictions, validationset$Occupancy)$overall["Accuracy"]
+nn_small_accuracy <- confusionMatrix(nn_small_predictions, validationset$Occupancy)$overall["Accuracy"]
+
+# Display the results
+cat("The accuracy of the large Random Forest model on the small validation set is", rf_large_accuracy, "\n")
+cat("The accuracy of the small Random Forest model on the small validation set is", rf_small_accuracy, "\n")
+cat("The accuracy of the large Neural Network model on the small validation set is", nn_large_accuracy, "\n")
+cat("The accuracy of the small Neural Network model on the small validation set is", nn_small_accuracy, "\n")
+```
+---
+
+## Ergebnisse
+
+Ergebnisse auf dem großen Testsatz:
+
+```{r results_test, echo=FALSE}
+# Predict the Occupancy for the test set
+rf_large_predictions_test <- predict(rf_model_large, testset)
+rf_small_predictions_test <- predict(rf_model_small, testset)
+nn_large_predictions_test <- predict(nn_model_large, testset)
+nn_small_predictions_test <- predict(nn_model_small, testset)
+
+# Calculate the accuracy of the models
+rf_large_accuracy_test <- confusionMatrix(rf_large_predictions_test, testset$Occupancy)$overall["Accuracy"]
+rf_small_accuracy_test <- confusionMatrix(rf_small_predictions_test, testset$Occupancy)$overall["Accuracy"]
+nn_large_accuracy_test <- confusionMatrix(nn_large_predictions_test, testset$Occupancy)$overall["Accuracy"]
+nn_small_accuracy_test <- confusionMatrix(nn_small_predictions_test, testset$Occupancy)$overall["Accuracy"]
+
+# Display the results
+cat("The accuracy of the large Random Forest model on the large test set is", rf_large_accuracy_test, "\n")
+cat("The accuracy of the small Random Forest model on the large test set is", rf_small_accuracy_test, "\n")
+cat("The accuracy of the large Neural Network model on the large test set is", nn_large_accuracy_test, "\n")
+cat("The accuracy of the small Neural Network model on the large test set is", nn_small_accuracy_test, "\n")
+```
+
+## Fazit
+
+-   Das Neural Network Modell schneidet besser ab als das Random Forest Modell, obwohl beide außergewöhnlich gut performt haben
+-   Der Genauigkeitsunterschied zwischen dem Datensatz mit und ohne die Wochenend- und Nachtdaten ist vernachlässigbar
+(d.h die Daten können aus dem Training entfernt werden)
+-   Die Genauigkeit der Modelle auf dem Testsatz ist etwa die gleiche wie auf dem Validierungssatz
+-   Beide Modelle scheinen Overfitting vermieden zu haben
+-   Random Forests und Neural Networks können ihre Feature Importance selbst bestimmen
+-   Die Ergebnisse sind leider nicht repräsentativ für die reale Welt, da die Daten von einem Bürozimmer stammen (Low Generalizability)
+
+
+## Zitate
+
+-   A. Liaw and M.
+    Wiener (2002).
+    Classification and Regression by randomForest.
+    R News 2(3), 18--22.
+
+-   Allaire J, Xie Y, Dervieux C, McPherson J, Luraschi J, Ushey K, Atkins A, Wickham H, Cheng J, Chang W, Iannone R (2024).
+    *rmarkdown: Dynamic Documents for R*.
+    R package version 2.28, <https://github.com/rstudio/rmarkdown>.
+
+-   Candanedo, L. M, Feldheim, V (2016).
+    "Accurate occupancy detection of an office room from light, temperature, humidity and CO2 measurements using statistical learning models." *Energy and Buildings*, Volume 112, Pages 28-39, ISSN 0378-7788.
+    <doi:10.1016/j.enbuild.2015.11.071> <https://www.sciencedirect.com/science/article/pii/S0378778815304357>
+
+-   R Core Team (2024).
+    *R: A Language and Environment for Statistical Computing*.
+    R Foundation for Statistical Computing, Vienna, Austria.
+    <https://www.R-project.org/>.
+
+-   Wickham H, Averick M, Bryan J, Chang W, McGowan LD, François R, Grolemund G, Hayes A, Henry L, Hester J, Kuhn M, Pedersen TL, Miller E, Bache SM, Müller K, Ooms J, Robinson D, Seidel DP, Spinu V, Takahashi K, Vaughan D, Wilke C, Woo K, Yutani H (2019).
+    “Welcome to the tidyverse.” *Journal of Open Source Software*, *4*(43), 1686.
+    <doi:10.21105/joss.01686> <https://doi.org/10.21105/joss.01686>.
+
+-   Xie Y (2024).
+    *knitr: A General-Purpose Package for Dynamic Report Generation in R*.
+    R package version 1.48, <https://yihui.org/knitr/>.
+
+-   Zhu H (2024).
+    *kableExtra: Construct Complex Table with 'kable' and Pipe Syntax*.
+    R package version 1.4.0, <https://CRAN.R-project.org/package=kableExtra>.
+
+# Fragen und Feedback
+
+# Danke :)
